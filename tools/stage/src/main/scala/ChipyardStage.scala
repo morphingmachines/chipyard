@@ -40,11 +40,11 @@ class ChipyardStage extends ChiselStage {
     override protected def includeLoggerOptions = false
   }
   override def run(annotations: AnnotationSeq): AnnotationSeq = {
-    val enableSFCFIRRTLEmissionPasses = if (view[ChipyardOptions](annotations).enableSFCFIRRTLEmission) {
-      Seq(Dependency[chipyard.stage.phases.LegacyFirrtl2Emission])
-    } else {
-      Seq.empty
-    }
+    val enableSFCFIRRTLEmissionPasses = Seq.empty //if (view[ChipyardOptions](annotations).enableSFCFIRRTLEmission) {
+    //  Seq(Dependency[chipyard.stage.phases.LegacyFirrtl2Emission])
+    //} else {
+    //  Seq.empty
+    //}
     val pm = new PhaseManager(
       targets = Seq(
         Dependency[chipyard.stage.phases.Checks],
@@ -52,8 +52,8 @@ class ChipyardStage extends ChiselStage {
         Dependency[chipyard.stage.phases.PreElaboration],
         Dependency[ChipyardChiselStage],
         Dependency[chipyard.stage.phases.GenerateFirrtlAnnos],
-        Dependency[chipyard.stage.phases.AddDefaultTests],
-        Dependency[chipyard.stage.phases.GenerateTestSuiteMakefrags],
+        //Dependency[chipyard.stage.phases.AddDefaultTests],
+        //Dependency[chipyard.stage.phases.GenerateTestSuiteMakefrags],
         Dependency[chipyard.stage.phases.GenerateArtefacts],
       ) ++ enableSFCFIRRTLEmissionPasses,
       currentState = Seq(

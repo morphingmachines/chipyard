@@ -1,3 +1,4 @@
+/*
 package chipyard.stage.phases
 
 import circt.stage.{ChiselStage, CIRCTTargetAnnotation, CIRCTTarget}
@@ -30,3 +31,4 @@ final class LegacyFirrtl2Emission extends Phase with PreservesAll with HasChipya
     annotations
   }
 }
+*/
