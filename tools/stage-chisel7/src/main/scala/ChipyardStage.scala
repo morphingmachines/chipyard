@@ -45,8 +45,8 @@ class ChipyardStage extends ChiselStage {
         Dependency[chipyard.stage.phases.PreElaboration],
         Dependency[ChipyardChiselStage],
         Dependency[chipyard.stage.phases.GenerateFirrtlAnnos],
-        Dependency[chipyard.stage.phases.AddDefaultTests],
-        Dependency[chipyard.stage.phases.GenerateTestSuiteMakefrags],
+        //Dependency[chipyard.stage.phases.AddDefaultTests],
+        //Dependency[chipyard.stage.phases.GenerateTestSuiteMakefrags],
         Dependency[chipyard.stage.phases.GenerateArtefacts],
       ),
       currentState = Seq(

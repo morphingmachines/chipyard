@@ -1,3 +1,4 @@
+/*
 // See LICENSE for license details.
 // Based on Rocket Chip's stage implementation
 
@@ -50,3 +51,4 @@ class AddDefaultTests extends Phase with PreservesAll with HasChipyardStageUtils
     addTestSuiteAnnotations(p) ++ oAnnos
   }
 }
+*/

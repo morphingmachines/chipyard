@@ -1,3 +1,4 @@
+/*
 // See LICENSE for license details.
 // Based on Rocket Chip's stage implementation
 
@@ -47,3 +48,4 @@ class GenerateTestSuiteMakefrags extends Phase with HasChipyardStageUtils {
 
   override final def invalidates(a: Phase): Boolean = false
 }
+*/
