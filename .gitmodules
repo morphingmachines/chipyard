@@ -40,6 +40,9 @@
 [submodule "generators/nvdla"]
 	path = generators/nvdla
 	url = https://github.com/ucb-bar/nvdla-wrapper.git
+[submodule "generators/pmu"]
+	path = generators/pmu
+	url = https://github.com/ucb-bar/pmu.git
 [submodule "generators/riscv-sodor"]
 	path = generators/riscv-sodor
 	url = https://github.com/ucb-bar/riscv-sodor.git
@@ -156,10 +159,13 @@
 	url = https://github.com/ucb-bar/zephyr.git
 [submodule "software/tacit_decoder"]
 	path = software/tacit_decoder
-	url = https://github.com/ucb-bar/tacit_decoder.git
+	url = https://github.com/riscv-tacit/tacit_decoder.git
 [submodule "generators/tacit"]
 	path = generators/tacit
-	url = https://github.com/ucb-bar/tacit.git
+	url = https://github.com/riscv-tacit/tacit.git
 [submodule "generators/radiance"]
 	path = generators/radiance
 	url = https://github.com/ucb-bar/radiance.git
+[submodule "software/spec2026"]
+	path = software/spec2026
+	url = https://github.com/ucb-bar/spec2026-workload.git

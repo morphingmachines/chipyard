@@ -154,6 +154,17 @@ Therefore, in order to simulate a simple Rocket-based example system we can use:
     make SUB_PROJECT=yourproject
     ./simulator-<yourproject>-<yourconfig> ...
 
+Listing available configs
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To discover available Chipyard configs that can be passed as ``CONFIG=...`` (under the default ``CONFIG_PACKAGE=chipyard``), run:
+
+.. code-block:: shell
+
+    make find-configs
+
+This lists Chipyard classes that extend ``Config``. Only classes whose names end with ``Config`` are shown.
+
 
 Finally, in the ``generated-src/<...>-<package>-<config>/`` directory resides all of the collateral while the generated Verilog source files resides in ``generated-src/<...>-<package>-<config>/gen-collateral`` for the build/simulation.
 Specifically, for ``CONFIG=RocketConfig`` the SoC top-level (``TOP``) Verilog file is ``ChipTop.sv`` while the (``Model``) file is ``TestHarness.sv``.
@@ -186,7 +197,7 @@ A special target that automatically generates the waveform file for a specific t
     make run-binary-debug BINARY=test.riscv
 
 For a Verilator simulation, this will generate a vcd file (vcd is a standard waveform representation file format) that can be loaded to any common waveform viewer.
-An open-source vcd-capable waveform viewer is `GTKWave <http://gtkwave.sourceforge.net/>`__.
+Examples of open-source options of vcd-capable waveform viewers include `Surfer <https://surfer-project.org/>`__ and `GTKWave <http://gtkwave.sourceforge.net/>`__.
 
 For a VCS simulation, this will generate an fsdb file that can be loaded to fsdb-supported waveform viewers.
 If you have Synopsys licenses, we recommend using the Verdi waveform viewer.
@@ -239,6 +250,7 @@ For instance:
 
 .. code-block:: scala
 
+  // ucb.bar/chipyard/generators/chipyard/src/main/scala/config/RocketConfigs.scala#L108
   class FastRTLSimRocketConfig extends Config(
     new freechips.rocketchip.subsystem.WithoutTLMonitors ++
     new chipyard.RocketConfig)

@@ -1,11 +1,35 @@
-SHELL=/bin/bash
-SED ?= sed
 
-ifndef RISCV
-$(error RISCV is unset. Did you source the Chipyard auto-generated env file (which activates the default conda environment)?)
-else
-$(info Running with RISCV=$(RISCV))
-endif
+# Note: Individual rules that use RISCV or external tools perform local checks to avoid
+# blocking unrelated targets. Use $(require_riscv) and $(call require_cmd,<tool>) inside recipes.
+
+
+define require_riscv
+	@if [ -z "$(RISCV)" ]; then \
+	  echo "RISCV is unset. Source env.sh (which activates the default conda env) before building sims." 1>&2; \
+	  exit 1; \
+	fi
+endef
+
+# Verify a tool is present in PATH; usage: $(call require_cmd,verilator)
+define require_cmd
+	@command -v $(1) >/dev/null 2>&1 \
+		|| { echo "Error: $(1) not found in PATH. Set up your tool environment before building this target." >&2; exit 1; }
+endef
+
+# Require minimum firtool version when building with Chisel 7
+define require_firtool_version
+	@if [ -n "$(USE_CHISEL7)" ]; then \
+	  vline=`$(FIRTOOL_BIN) --version 2>/dev/null | grep -E 'CIRCT firtool-[0-9]+\.[0-9]+\.[0-9]+' | head -1`; \
+	  vstr=$${vline##*firtool-}; \
+	  if [ -z "$$vstr" ]; then \
+	    echo "Error: Unable to parse firtool version. Ensure '$(FIRTOOL_BIN) --version' prints 'CIRCT firtool-X.Y.Z'." >&2; exit 1; \
+	  fi; \
+	  maj=$${vstr%%.*}; rest=$${vstr#*.}; min=$${rest%%.*}; pat=$${rest#*.}; \
+	  if [ "$$maj" -lt 1 ] || { [ "$$maj" -eq 1 ] && [ "$$min" -lt 129 ]; }; then \
+	    echo "Error: USE_CHISEL7 requires firtool >= 1.129.0, found $$vstr. Please update CIRCT firtool." >&2; exit 1; \
+	  fi; \
+	fi
+endef
 
 #########################################################################################
 # specify user-interface variables
@@ -54,24 +78,27 @@ HELP_COMMANDS += \
 "   run-binaries                = run [./$(shell basename $(sim))] and log instructions to file" \
 "   run-binaries-fast           = run [./$(shell basename $(sim))] and don't log instructions" \
 "   run-binaries-debug          = run [./$(shell basename $(sim_debug))] and log instructions and waveform to files" \
+"   run-asm-tests-fast          = run RV64GC riscv-tests ISA tests without instruction logs" \
+"   run-bmark-tests-fast        = run riscv-tests benchmarks without instruction logs" \
 "   verilog                     = generate intermediate verilog files from chisel elaboration and firrtl passes" \
 "   firrtl                      = generate intermediate firrtl files from chisel elaboration" \
 "   run-tests                   = run all assembly and benchmark tests" \
 "   launch-sbt                  = start sbt terminal" \
+"   find-configs                = list Chipyard Config classes (eligible CONFIG=)" \
 "   find-config-fragments       = list all config. fragments" \
-"   check-submodule-status      = check that all submodules in generators/ have been initialized"
+"   run-firtool                 = run CIRCT firtool to emit Verilog/JSON/mem conf" \
+"   run-uniquify                = run uniquify-module-names on current elaboration outputs"
 
 #########################################################################################
 # include additional subproject make fragments
 # see HELP_COMPILATION_VARIABLES
 #########################################################################################
-include $(base_dir)/generators/cva6/cva6.mk
-include $(base_dir)/generators/ibex/ibex.mk
-include $(base_dir)/generators/ara/ara.mk
 include $(base_dir)/generators/tracegen/tracegen.mk
-include $(base_dir)/generators/nvdla/nvdla.mk
-include $(base_dir)/generators/radiance/radiance.mk
 include $(base_dir)/tools/torture.mk
+# Optional generator make fragments should not fail build if absent
+# Wildcard include for standardized per-generator make fragments
+-include $(wildcard $(base_dir)/generators/*/chipyard.mk)
+
 
 #########################################################################################
 # Prerequisite lists
@@ -86,8 +113,6 @@ endif
 
 # Returns a list of files in directories $1 with *any* of the file extensions in $2
 lookup_srcs_by_multiple_type = $(foreach type,$(2),$(call lookup_srcs,$(1),$(type)))
-
-CHECK_SUBMODULES_COMMAND = echo "Checking all submodules in generators/ are initialized. Uninitialized submodules will be displayed" ; ! git submodule status $(base_dir)/generators | grep ^-
 
 SCALA_EXT = scala
 VLOG_EXT = sv v
@@ -111,7 +136,6 @@ $(build_dir):
 # compile scala jars
 #########################################################################################
 $(GENERATOR_CLASSPATH) &: $(CHIPYARD_SCALA_SOURCES) $(SCALA_BUILDTOOL_DEPS) $(CHIPYARD_VLOG_SOURCES)
-	$(CHECK_SUBMODULES_COMMAND)
 	mkdir -p $(dir $@)
 	$(call run_sbt_assembly,$(SBT_PROJECT),$(GENERATOR_CLASSPATH))
 
@@ -154,6 +178,9 @@ export mfc_extra_anno_contents
 export sfc_extra_low_transforms_anno_contents
 $(FINAL_ANNO_FILE) $(MFC_EXTRA_ANNO_FILE) &: $(ANNO_FILE)
 	echo "$$mfc_extra_anno_contents" > $(MFC_EXTRA_ANNO_FILE)
+ifdef USE_CHISEL7
+	jq '. + [{"class":"firrtl.transforms.BlackBoxTargetDirAnno","targetDir":"$(GEN_COLLATERAL_DIR)/blackboxes"}]' $(MFC_EXTRA_ANNO_FILE) > $(MFC_EXTRA_ANNO_FILE).tmp && mv $(MFC_EXTRA_ANNO_FILE).tmp $(MFC_EXTRA_ANNO_FILE)
+endif
 	jq -s '[.[][]]' $(ANNO_FILE) $(MFC_EXTRA_ANNO_FILE) > $(FINAL_ANNO_FILE)
 
 .PHONY: firrtl
@@ -174,6 +201,17 @@ SFC_MFC_TARGETS = \
 
 MFC_BASE_LOWERING_OPTIONS ?= emittedLineLength=2048,noAlwaysComb,disallowLocalVariables,verifLabels,disallowPortDeclSharing,locationInfoStyle=wrapInAtSquareBracket
 
+# Extra firtool flags are only applied when building with Chisel 7
+FIRTOOL_EXTRA_FLAGS ?=
+ifdef USE_CHISEL7
+FIRTOOL_EXTRA_FLAGS += --verification-flavor=if-else-fatal --disable-layers=Verification.Assume,Verification.Cover
+# Enable the Verification (for printf statements) and Assert (for assert statements) layers.
+VERIFICATION_LAYER_DIR = $(GEN_COLLATERAL_DIR)/verification
+ASSERT_LAYER_DIR = $(VERIFICATION_LAYER_DIR)/assert
+EXTRA_SIM_SOURCES += $(VERIFICATION_LAYER_DIR)/layers-$(MODEL)-Verification.sv $(ASSERT_LAYER_DIR)/layers-$(MODEL)-Verification-Assert.sv
+EXT_INCDIRS += $(VERIFICATION_LAYER_DIR) $(ASSERT_LAYER_DIR)
+endif
+
 # DOC include start: FirrtlCompiler
 $(MFC_LOWERING_OPTIONS):
 	mkdir -p $(dir $@)
@@ -184,25 +222,49 @@ else
 endif
 
 $(SFC_MFC_TARGETS) &: $(FIRRTL_FILE) $(FINAL_ANNO_FILE) $(MFC_LOWERING_OPTIONS)
+	$(call require_cmd,$(FIRTOOL_BIN))
+	$(require_firtool_version)
 	rm -rf $(GEN_COLLATERAL_DIR)
-	(set -o pipefail && firtool \
-		--format=fir \
-		--export-module-hierarchy \
-		--verify-each=true \
-		--warn-on-unprocessed-annotations \
-		--disable-annotation-classless \
-		--disable-annotation-unknown \
-		--mlir-timing \
-		--lowering-options=$(shell cat $(MFC_LOWERING_OPTIONS)) \
-		--repl-seq-mem \
-		--repl-seq-mem-file=$(MFC_SMEMS_CONF) \
-		--annotation-file=$(FINAL_ANNO_FILE) \
-		--split-verilog \
-		-o $(GEN_COLLATERAL_DIR) \
-		$(FIRRTL_FILE) |& tee $(FIRTOOL_LOG_FILE))
-	$(SED) -i 's/.*/& /' $(MFC_SMEMS_CONF) # need trailing space for SFC macrocompiler
-	touch $(MFC_BB_MODS_FILELIST) # if there are no BB's then the file might not be generated, instead always generate it
+	(set -o pipefail && $(FIRTOOL_BIN) \
+			--format=fir \
+			--export-module-hierarchy \
+			--verify-each=true \
+			--warn-on-unprocessed-annotations \
+			--disable-annotation-classless \
+			--disable-annotation-unknown \
+			--mlir-timing \
+			--lowering-options=$(shell cat $(MFC_LOWERING_OPTIONS)) \
+			--repl-seq-mem \
+			--repl-seq-mem-file=$(MFC_SMEMS_CONF) \
+			--annotation-file=$(FINAL_ANNO_FILE) \
+			--split-verilog \
+			$(FIRTOOL_EXTRA_FLAGS) \
+			-o $(GEN_COLLATERAL_DIR) \
+			$(FIRRTL_FILE) |& tee $(FIRTOOL_LOG_FILE))
+	$(SED) $(SED_INPLACE) 's/.*/& /' $(MFC_SMEMS_CONF) # need trailing space for SFC macrocompiler
+ifdef USE_CHISEL7
+	# Construct blackbox file list from files emitted into gen-collateral/blackboxes
+	@if [ -d "$(GEN_COLLATERAL_DIR)/blackboxes" ]; then \
+	  find "$(GEN_COLLATERAL_DIR)/blackboxes" -type f \( -name '*.v' -o -name '*.sv' -o -name '*.cc' \) | \
+	    sed -e 's;^$(GEN_COLLATERAL_DIR)/;;' > "$(MFC_BB_MODS_FILELIST)"; \
+	else \
+	  : > "$(MFC_BB_MODS_FILELIST)"; \
+	fi
+else
+	# If there are no BB's then the file might not be generated; ensure it exists
+	touch $(MFC_BB_MODS_FILELIST)
+endif
 # DOC include end: FirrtlCompiler
+
+.PHONY: run-firtool
+run-firtool: $(SFC_MFC_TARGETS)
+	@echo "[run-firtool] Generated: $(SFC_MFC_TARGETS)"
+
+# Convenience alias to re-run the uniquify step (module/filelist splitting)
+.PHONY: run-uniquify
+run-uniquify: $(TOP_MODS_FILELIST) $(MODEL_MODS_FILELIST) $(ALL_MODS_FILELIST) $(BB_MODS_FILELIST) $(MFC_MODEL_HRCHY_JSON_UNIQUIFIED)
+	@echo "[run-uniquify] Updated filelists under $(GEN_COLLATERAL_DIR)"
+
 
 $(TOP_MODS_FILELIST) $(MODEL_MODS_FILELIST) $(ALL_MODS_FILELIST) $(BB_MODS_FILELIST) $(MFC_MODEL_HRCHY_JSON_UNIQUIFIED) &: $(MFC_MODEL_HRCHY_JSON) $(MFC_TOP_HRCHY_JSON) $(MFC_FILELIST) $(MFC_BB_MODS_FILELIST)
 	$(base_dir)/scripts/uniquify-module-names.py \
@@ -218,9 +280,9 @@ $(TOP_MODS_FILELIST) $(MODEL_MODS_FILELIST) $(ALL_MODS_FILELIST) $(BB_MODS_FILEL
 		--out-model-hier-json $(MFC_MODEL_HRCHY_JSON_UNIQUIFIED) \
 		--gcpath $(GEN_COLLATERAL_DIR)
 	$(SED) -e 's;^;$(GEN_COLLATERAL_DIR)/;' $(MFC_BB_MODS_FILELIST) > $(BB_MODS_FILELIST)
-	$(SED) -i 's/\.\///' $(TOP_MODS_FILELIST)
-	$(SED) -i 's/\.\///' $(MODEL_MODS_FILELIST)
-	$(SED) -i 's/\.\///' $(BB_MODS_FILELIST)
+	$(SED) $(SED_INPLACE) 's/\.\///' $(TOP_MODS_FILELIST)
+	$(SED) $(SED_INPLACE) 's/\.\///' $(MODEL_MODS_FILELIST)
+	$(SED) $(SED_INPLACE) 's/\.\///' $(BB_MODS_FILELIST)
 	sort -u $(TOP_MODS_FILELIST) $(MODEL_MODS_FILELIST) $(BB_MODS_FILELIST) > $(ALL_MODS_FILELIST)
 
 $(TOP_SMEMS_CONF) $(MODEL_SMEMS_CONF) &:  $(MFC_SMEMS_CONF) $(MFC_MODEL_HRCHY_JSON_UNIQUIFIED)
@@ -269,7 +331,7 @@ verilog: $(sim_common_files)
 #########################################################################################
 # helper rules to run simulations
 #########################################################################################
-.PHONY: run-binary run-binary-fast run-binary-debug run-fast
+.PHONY: run-binary run-binary-fast run-binary-debug run-fast run-asm-tests-fast run-bmark-tests-fast \
 	%.check-exists check-binary check-binaries
 
 check-binary:
@@ -387,24 +449,109 @@ run-binary-fast-hex: override SIM_FLAGS += +loadmem=$(BINARY)
 #########################################################################################
 # run assembly/benchmarks rules
 #########################################################################################
+RISCV_TESTS_ISA_DIR = $(RISCV)/riscv64-unknown-elf/share/riscv-tests/isa
+RISCV_TESTS_BENCHMARK_DIR = $(RISCV)/riscv64-unknown-elf/share/riscv-tests/benchmarks
+
+RV64GC_ISA_TEST_PREFIXES ?= rv64ui rv64uc rv64um rv64ua rv64uf rv64ud
+
+# https://github.com/riscv-software-src/riscv-tests/issues/419
+RV64GC_ASM_TEST_EXCLUDES ?= rv64ui-p-ma_data
+
+RV64GC_ASM_TESTS ?= $(filter-out \
+	%.dump \
+	$(addprefix $(RISCV_TESTS_ISA_DIR)/,$(RV64GC_ASM_TEST_EXCLUDES)), \
+	$(foreach prefix,$(RV64GC_ISA_TEST_PREFIXES),$(wildcard $(RISCV_TESTS_ISA_DIR)/$(prefix)-p-*)))
+
+RISCV_BMARK_TEST_NAMES ?= \
+	dhrystone \
+	median \
+	memcpy \
+	mm \
+	mt-matmul \
+	mt-memcpy \
+	mt-vvadd \
+	multiply \
+	pmp \
+	qsort \
+	rsort \
+	spmv \
+	towers \
+	vvadd
+
+RISCV_BMARK_TESTS ?= $(wildcard $(addprefix $(RISCV_TESTS_BENCHMARK_DIR)/,$(addsuffix .riscv,$(RISCV_BMARK_TEST_NAMES))))
+RUN_FAST_STATUS_DIR = $(output_dir)/run-fast-status
+RUN_FAST_SIM_READY = $(if $(SIM_PREREQ),$(output_dir)/run-fast-sim-ready)
+get_run_fast_status = $(RUN_FAST_STATUS_DIR)/$(1)/$(notdir $(basename $(2))).status
+RV64GC_ASM_TEST_STATUS = $(foreach binary,$(RV64GC_ASM_TESTS),$(call get_run_fast_status,asm,$(binary)))
+RISCV_BMARK_TEST_STATUS = $(foreach binary,$(RISCV_BMARK_TESTS),$(call get_run_fast_status,bmark,$(binary)))
+
+#########################################################################################
+# include build/project specific makefrags made from the generator
+#########################################################################################
+aggregate_fast_test_goals = run-fast run-asm-tests-fast run-bmark-tests-fast
+ifneq ($(filter run% %.run %.out %.vpd %.vcd %.fsdb,$(MAKECMDGOALS)),)
+ifeq ($(filter $(aggregate_fast_test_goals),$(MAKECMDGOALS)),$(MAKECMDGOALS))
+else
+-include $(build_dir)/$(long_name).d
+endif
+endif
+
+define run_binary_fast_status_rule
+$(call get_run_fast_status,$(1),$(2)): FORCE | $(RUN_FAST_STATUS_DIR)/$(1) $(RUN_FAST_SIM_READY)
+	@rm -f "$$@"
+	@echo "========== Running $(3): $(2) =========="
+	@if $(MAKE) --no-print-directory BREAK_SIM_PREREQ=1 run-binary-fast BINARY="$(2)"; then \
+	  printf 'PASS\t$(2)\n' > "$$@"; \
+	else \
+	  status="$$$$?"; \
+	  printf 'FAIL\t%s\t$(2)\n' "$$$${status}" > "$$@"; \
+	fi
+endef
+
+$(foreach binary,$(RV64GC_ASM_TESTS),$(eval $(call run_binary_fast_status_rule,asm,$(binary),RV64GC ISA tests)))
+$(foreach binary,$(RISCV_BMARK_TESTS),$(eval $(call run_binary_fast_status_rule,bmark,$(binary),riscv-tests benchmarks)))
+
+$(RUN_FAST_STATUS_DIR)/asm $(RUN_FAST_STATUS_DIR)/bmark:
+	mkdir -p $@
+
+$(RUN_FAST_SIM_READY): $(SIM_PREREQ) | $(output_dir)
+	touch $@
+
+.PHONY: FORCE
+FORCE:
+
+define summarize_run_binary_fast_status
+	$(call require_riscv)
+	@if [ -z "$($(1))" ]; then \
+	  echo "No $(2) found under $(3)." >&2; \
+	  exit 1; \
+	fi
+	@failures="$$(awk -F '\t' '$$1 == "FAIL" { printf "  - %s (exit %s)\n", $$3, $$2 }' $(4))"; \
+	if [ -n "$${failures}" ]; then \
+	  printf "\nFailed $(2):\n%s" "$${failures}" >&2; \
+	  exit 1; \
+	fi
+endef
+
+run-asm-tests-fast: $(RV64GC_ASM_TEST_STATUS)
+	$(call summarize_run_binary_fast_status,RV64GC_ASM_TESTS,RV64GC ISA tests,$(RISCV_TESTS_ISA_DIR),$^)
+
+run-bmark-tests-fast: $(RISCV_BMARK_TEST_STATUS)
+	$(call summarize_run_binary_fast_status,RISCV_BMARK_TESTS,riscv-tests benchmarks,$(RISCV_TESTS_BENCHMARK_DIR),$^)
+
 $(output_dir):
 	mkdir -p $@
 
+ifdef RISCV
 $(output_dir)/%: $(RISCV)/riscv64-unknown-elf/share/riscv-tests/isa/% | $(output_dir)
 	ln -sf $< $@
+endif
 
 $(output_dir)/%.run: $(output_dir)/% $(SIM_PREREQ)
 	(set -o pipefail && $(NUMA_PREFIX) $(sim) $(PERMISSIVE_ON) $(call get_common_sim_flags,$<) $(PERMISSIVE_OFF)  $< </dev/null | tee $<.log) && touch $@
 
 $(output_dir)/%.out: $(output_dir)/% $(SIM_PREREQ)
 	(set -o pipefail && $(NUMA_PREFIX) $(sim) $(PERMISSIVE_ON) $(call get_common_sim_flags,$<) $(PERMISSIVE_OFF) $< </dev/null 2> >(spike-dasm > $@) | tee $<.log)
-
-#########################################################################################
-# include build/project specific makefrags made from the generator
-#########################################################################################
-ifneq ($(filter run% %.run %.out %.vpd %.vcd %.fsdb,$(MAKECMDGOALS)),)
--include $(build_dir)/$(long_name).d
-endif
 
 #######################################
 # Rules for building DRAMSim2 library
@@ -436,17 +583,13 @@ endef
 find-config-fragments:
 	$(call run_scala_main,chipyard,chipyard.ConfigFinder,)
 
+.PHONY: find-configs
+find-configs:
+	$(call run_scala_main,chipyard,chipyard.ChipyardConfigFinder,)
+
 .PHONY: help
 help:
 	@for line in $(HELP_LINES); do echo "$$line"; done
-
-#########################################################################################
-# Check submodule status
-#########################################################################################
-
-.PHONY: check-submodule-status
-check-submodule-status:
-	$(CHECK_SUBMODULES_COMMAND)
 
 #########################################################################################
 # Implicit rule handling
